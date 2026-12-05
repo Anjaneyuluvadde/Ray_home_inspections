@@ -21,6 +21,10 @@
   }
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html,
 body {
   background: var(--background);

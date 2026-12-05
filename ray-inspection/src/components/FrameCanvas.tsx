@@ -348,16 +348,9 @@ export default function FrameCanvas() {
     };
   }, [drawFrame, registerScrollTrigger, setScrollProgress]);
 
-  // Lock page scroll while frames are pre-decoding, refresh ScrollTrigger once ready
+  // Refresh ScrollTrigger once pre-decoded frames are ready (Lenis handles scroll locking without scrollbar shift)
   useEffect(() => {
-    if (!isReady) {
-      const prevOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
-      return () => {
-        document.body.style.overflow = prevOverflow;
-      };
-    }
-
+    if (!isReady) return;
     ScrollTrigger.refresh();
   }, [isReady]);
 

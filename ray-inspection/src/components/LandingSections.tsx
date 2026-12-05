@@ -823,11 +823,11 @@ export default function LandingSections() {
               <div
                 data-checklist-panel
                 role="tabpanel"
-                className="overflow-hidden rounded-3xl border border-black/[0.08] bg-white shadow-[0_20px_50px_rgba(0,0,0,0.08)]"
+                className="overflow-hidden rounded-3xl border border-black/[0.08] bg-white shadow-[0_20px_50px_rgba(0,0,0,0.08)] md:min-h-[640px] lg:min-h-[440px]"
               >
                 <div
                   ref={desktopPanelRef}
-                  className="grid gap-6 lg:grid-cols-12"
+                  className="grid h-full gap-6 lg:grid-cols-12"
                 >
                   <div className="relative aspect-[16/10] w-full overflow-hidden bg-neutral-100 lg:col-span-5 lg:aspect-auto lg:min-h-[340px]">
                     <Image
@@ -896,7 +896,7 @@ export default function LandingSections() {
 
               <div
                 ref={mobilePanelRef}
-                className="mt-3 overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-[0_14px_34px_rgba(0,0,0,0.08)]"
+                className="mt-3 min-h-[372px] overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-[0_14px_34px_rgba(0,0,0,0.08)]"
               >
                 <div className="relative h-36 w-full overflow-hidden bg-neutral-100">
                   <Image
