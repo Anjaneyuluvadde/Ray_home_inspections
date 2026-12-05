@@ -84,10 +84,18 @@ export default function ChapterOverlays() {
           span > 0
             ? Math.min(1, Math.max(0, (progress - chapter.start) / span))
             : 0;
+        const displayProgress =
+          index === 0 && localProgress < 0.14 ? 0.14 : localProgress;
 
-        tl.progress(localProgress);
+        tl.progress(displayProgress);
         el.style.visibility =
-          localProgress > 0 && localProgress < 1 ? "visible" : "hidden";
+          index === 0
+            ? localProgress < 1
+              ? "visible"
+              : "hidden"
+            : localProgress > 0 && localProgress < 1
+              ? "visible"
+              : "hidden";
       });
     };
 

@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type Lenis from "lenis";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { brand, FRAME_COUNT } from "@/lib/content";
+import { brand, chapters, FRAME_COUNT } from "@/lib/content";
 import { useScrollActions } from "@/lib/scroll-context";
 import { useLenis } from "@/hooks/useLenis";
 
@@ -12,6 +13,11 @@ const INITIAL_PRELOAD_COUNT = 150;
 const BACKGROUND_DECODE_CONCURRENCY = 2;
 const BACKGROUND_START_DELAY_MS = 1600;
 const GPU_WARMUP_FRAMES = [0, 1, 2, 14, 28, 42, 56, 70] as const;
+const AUTO_SNAP_DURATION_S = 1.1;
+const AUTO_SNAP_COOLDOWN_MS = 900;
+const AUTO_SNAP_WHEEL_THRESHOLD = 10;
+const AUTO_SNAP_TOUCH_THRESHOLD = 36;
+const AUTO_SNAP_STOP_EPSILON = 0.015;
 const MOBILE_BREAKPOINT = 768;
 const FRAME_EASE_FACTOR = 0.12;
 const MAX_DPR = 1.5;
@@ -100,6 +106,8 @@ export default function FrameCanvas() {
     new Array<ImageBitmap | null>(FRAME_COUNT).fill(null)
   );
   const isMobileRef = useRef<boolean>(false);
+  const heroTriggerRef = useRef<ScrollTrigger | null>(null);
+  const heroLenisRef = useRef<Lenis | null>(null);
   const targetFrameRef = useRef<number>(0);
   const easedFrameRef = useRef<number>(0);
   const roundedFrameRef = useRef<number>(0);
@@ -124,8 +132,12 @@ export default function FrameCanvas() {
     windowDraws: 0,
   });
 
-  const { setScrollProgress, registerScrollTrigger, registerLenis } =
-    useScrollActions();
+  const {
+    setScrollProgress,
+    registerScrollTrigger,
+    registerLenis,
+    autoSnapEnabled,
+  } = useScrollActions();
 
   const [loadPercent, setLoadPercent] = useState<number>(0);
   const [isReady, setIsReady] = useState<boolean>(false);
@@ -133,7 +145,15 @@ export default function FrameCanvas() {
   const [needsDesktopBackfill, setNeedsDesktopBackfill] =
     useState<boolean>(false);
 
-  useLenis({ locked: !isReady, onInstance: registerLenis });
+  const handleLenisInstance = useCallback(
+    (instance: Lenis | null) => {
+      heroLenisRef.current = instance;
+      registerLenis(instance);
+    },
+    [registerLenis]
+  );
+
+  useLenis({ locked: !isReady, onInstance: handleLenisInstance });
 
   const findNearestLoadedBitmap = useCallback(
     (index: number): ImageBitmap | null => {
@@ -341,6 +361,7 @@ export default function FrameCanvas() {
         },
       });
 
+      heroTriggerRef.current = trigger;
       registerScrollTrigger(trigger);
 
       const initialProgress = Math.min(1, Math.max(0, trigger.progress));
@@ -358,10 +379,122 @@ export default function FrameCanvas() {
 
     return () => {
       gsap.ticker.remove(onFrameTick);
+      heroTriggerRef.current = null;
       registerScrollTrigger(null);
       ctx.revert();
     };
   }, [drawFrame, registerScrollTrigger, setScrollProgress]);
+
+  // Optional hero snap-point auto-scroll: glide cleanly from one snap stop to the next on scroll input
+  useEffect(() => {
+    if (!autoSnapEnabled || !isReady) return;
+
+    let cooldownUntil = 0;
+    let touchStartY: number | null = null;
+
+    const stepSnap = (direction: 1 | -1) => {
+      const trigger = heroTriggerRef.current;
+      const lenis = heroLenisRef.current;
+      if (!trigger || !lenis) return;
+
+      const span = trigger.end - trigger.start;
+      if (span <= 0) return;
+
+      const currentProgress = Math.min(
+        1,
+        Math.max(0, (window.scrollY - trigger.start) / span)
+      );
+
+      let targetY: number | null = null;
+      if (direction > 0) {
+        const nextChapter = chapters.find(
+          (chapter) => chapter.snap > currentProgress + AUTO_SNAP_STOP_EPSILON
+        );
+        targetY = nextChapter
+          ? trigger.start + span * nextChapter.snap
+          : trigger.end + 4;
+      } else {
+        for (let i = chapters.length - 1; i >= 0; i -= 1) {
+          if (chapters[i].snap < currentProgress - AUTO_SNAP_STOP_EPSILON) {
+            targetY = trigger.start + span * chapters[i].snap;
+            break;
+          }
+        }
+        if (targetY === null && window.scrollY > trigger.start + 2) {
+          targetY = trigger.start;
+        }
+      }
+
+      if (targetY !== null) {
+        cooldownUntil = performance.now() + AUTO_SNAP_COOLDOWN_MS;
+        lenis.scrollTo(targetY, { duration: AUTO_SNAP_DURATION_S });
+      }
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+      const trigger = heroTriggerRef.current;
+      if (!trigger) return;
+
+      // Free scroll takes over below the hero sequence
+      if (window.scrollY >= trigger.end - 4) return;
+
+      if (
+        Math.abs(event.deltaY) <= Math.abs(event.deltaX) &&
+        Math.abs(event.deltaY) < AUTO_SNAP_WHEEL_THRESHOLD
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const now = performance.now();
+      if (now < cooldownUntil) return;
+      if (Math.abs(event.deltaY) < AUTO_SNAP_WHEEL_THRESHOLD) return;
+
+      stepSnap(event.deltaY > 0 ? 1 : -1);
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      const trigger = heroTriggerRef.current;
+      if (
+        !trigger ||
+        window.scrollY >= trigger.end - 4 ||
+        event.touches.length !== 1
+      ) {
+        touchStartY = null;
+        return;
+      }
+      touchStartY = event.touches[0].clientY;
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      if (touchStartY === null) return;
+      const deltaY = touchStartY - event.changedTouches[0].clientY;
+      touchStartY = null;
+
+      const trigger = heroTriggerRef.current;
+      if (!trigger || window.scrollY >= trigger.end - 4) return;
+      if (performance.now() < cooldownUntil) return;
+      if (Math.abs(deltaY) < AUTO_SNAP_TOUCH_THRESHOLD) return;
+
+      stepSnap(deltaY > 0 ? 1 : -1);
+    };
+
+    window.addEventListener("wheel", onWheel, {
+      passive: false,
+      capture: true,
+    });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+
+    return () => {
+      window.removeEventListener("wheel", onWheel, { capture: true });
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchend", onTouchEnd);
+    };
+  }, [autoSnapEnabled, isReady]);
 
   // Refresh ScrollTrigger once pre-decoded frames are ready (Lenis handles scroll locking without scrollbar shift)
   useEffect(() => {

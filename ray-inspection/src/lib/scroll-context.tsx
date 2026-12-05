@@ -6,6 +6,7 @@ import {
   useContext,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -26,8 +27,10 @@ interface ScrollContextValue {
   setScrollProgress: (progress: number, currentFrame: number) => void;
   registerScrollTrigger: (trigger: ScrollTrigger | null) => void;
   registerLenis: (lenis: Lenis | null) => void;
-  scrollToProgress: (progress: number) => void;
-  scrollToY: (y: number) => void;
+  scrollToProgress: (progress: number, duration?: number) => void;
+  scrollToY: (y: number, duration?: number) => void;
+  autoSnapEnabled: boolean;
+  setAutoSnapEnabled: (enabled: boolean) => void;
 }
 
 const INITIAL_STATE: ScrollState = {
@@ -42,6 +45,7 @@ export function ScrollProgressProvider({ children }: { children: ReactNode }) {
   const listenersRef = useRef<Set<Listener>>(new Set());
   const triggerRef = useRef<ScrollTrigger | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
+  const [autoSnapEnabled, setAutoSnapEnabled] = useState<boolean>(true);
 
   const subscribe = useCallback((listener: Listener) => {
     listenersRef.current.add(listener);
@@ -76,21 +80,24 @@ export function ScrollProgressProvider({ children }: { children: ReactNode }) {
     lenisRef.current = lenis;
   }, []);
 
-  const scrollToY = useCallback((y: number) => {
+  const scrollToY = useCallback((y: number, duration = 1.2) => {
     if (lenisRef.current) {
-      lenisRef.current.scrollTo(y, { duration: 1.2 });
+      lenisRef.current.scrollTo(y, { duration });
       return;
     }
     window.scrollTo({ top: y, behavior: "smooth" });
   }, []);
 
-  const scrollToProgress = useCallback((targetProgress: number) => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const clamped = Math.min(1, Math.max(0, targetProgress));
-    const scrollY = trigger.start + (trigger.end - trigger.start) * clamped;
-    scrollToY(scrollY);
-  }, [scrollToY]);
+  const scrollToProgress = useCallback(
+    (targetProgress: number, duration = 1.2) => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const clamped = Math.min(1, Math.max(0, targetProgress));
+      const scrollY = trigger.start + (trigger.end - trigger.start) * clamped;
+      scrollToY(scrollY, duration);
+    },
+    [scrollToY]
+  );
 
   const value = useMemo<ScrollContextValue>(
     () => ({
@@ -102,6 +109,8 @@ export function ScrollProgressProvider({ children }: { children: ReactNode }) {
       registerLenis,
       scrollToProgress,
       scrollToY,
+      autoSnapEnabled,
+      setAutoSnapEnabled,
     }),
     [
       subscribe,
@@ -112,6 +121,7 @@ export function ScrollProgressProvider({ children }: { children: ReactNode }) {
       registerLenis,
       scrollToProgress,
       scrollToY,
+      autoSnapEnabled,
     ]
   );
 
@@ -156,6 +166,8 @@ export function useScrollActions() {
       registerLenis: ctx.registerLenis,
       scrollToProgress: ctx.scrollToProgress,
       scrollToY: ctx.scrollToY,
+      autoSnapEnabled: ctx.autoSnapEnabled,
+      setAutoSnapEnabled: ctx.setAutoSnapEnabled,
     }),
     [
       ctx.setScrollProgress,
@@ -163,6 +175,8 @@ export function useScrollActions() {
       ctx.registerLenis,
       ctx.scrollToProgress,
       ctx.scrollToY,
+      ctx.autoSnapEnabled,
+      ctx.setAutoSnapEnabled,
     ]
   );
 }

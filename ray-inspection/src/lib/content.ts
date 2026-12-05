@@ -14,6 +14,7 @@ export interface Chapter {
   sub: string;
   start: number;
   end: number;
+  snap: number;
 }
 
 export interface WhyPillar {
@@ -67,19 +68,30 @@ export const FRAME_COUNT = 334;
 export const chapters: Chapter[] = [
   {
     id: "entrance",
-    label: "Entrance",
+    label: "Villa Entrance",
     headline: "It looks perfect.",
     sub: "Every new home does on handover day.",
     start: 0,
     end: 0.21,
+    snap: 0,
   },
   {
     id: "walls",
-    label: "Walls",
-    headline: "Behind the paint.",
-    sub: "Thermal imaging finds hidden dampness, seepage and cracks.",
+    label: "Wall Scan",
+    headline: "Look past the paint.",
+    sub: "Spotless handover walls rarely reveal what sits behind them.",
     start: 0.21,
+    end: 0.36,
+    snap: 0.27,
+  },
+  {
+    id: "problem",
+    label: "The Problem",
+    headline: "Hidden beneath the surface.",
+    sub: "Thermal imaging exposes moisture pockets, pipe leaks and damp patches early.",
+    start: 0.36,
     end: 0.5,
+    snap: 0.405,
   },
   {
     id: "electrical",
@@ -88,6 +100,7 @@ export const chapters: Chapter[] = [
     sub: "RCCB tests, earthing checks and infrared scans.",
     start: 0.5,
     end: 0.67,
+    snap: 0.56,
   },
   {
     id: "plumbing",
@@ -96,6 +109,7 @@ export const chapters: Chapter[] = [
     sub: "Pressure, drainage slopes and concealed leaks.",
     start: 0.67,
     end: 0.8,
+    snap: 0.72,
   },
   {
     id: "finishes",
@@ -104,6 +118,7 @@ export const chapters: Chapter[] = [
     sub: "Flooring, kitchen, wardrobes and ceilings.",
     start: 0.8,
     end: 0.855,
+    snap: 0.825,
   },
   {
     id: "openings",
@@ -112,6 +127,7 @@ export const chapters: Chapter[] = [
     sub: "Windows, doors, locks and gaskets tested.",
     start: 0.855,
     end: 0.92,
+    snap: 0.885,
   },
   {
     id: "handover",
@@ -120,6 +136,7 @@ export const chapters: Chapter[] = [
     sub: "A documented snag list and a signed-off handover.",
     start: 0.92,
     end: 1,
+    snap: 0.96,
   },
 ];
 
