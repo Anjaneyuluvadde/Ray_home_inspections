@@ -78,7 +78,7 @@ export function ScrollProgressProvider({ children }: { children: ReactNode }) {
 
   const scrollToY = useCallback((y: number) => {
     if (lenisRef.current) {
-      lenisRef.current.scrollTo(y, { duration: 1.1 });
+      lenisRef.current.scrollTo(y, { duration: 1.2 });
       return;
     }
     window.scrollTo({ top: y, behavior: "smooth" });

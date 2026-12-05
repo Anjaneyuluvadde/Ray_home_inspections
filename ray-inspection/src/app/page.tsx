@@ -6,6 +6,7 @@ import FloatingWhatsApp from "@/components/FloatingWhatsApp";
 import FrameCanvas from "@/components/FrameCanvas";
 import Hero from "@/components/Hero";
 import Navbar from "@/components/Navbar";
+import ProgressNav from "@/components/ProgressNav";
 
 export default function Home() {
   return (
@@ -15,6 +16,7 @@ export default function Home() {
       <Navbar />
       <Hero />
       <ChapterOverlays />
+      <ProgressNav />
       <FrameCanvas />
       <BelowFoldSections />
       <FloatingWhatsApp />
