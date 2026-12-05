@@ -318,7 +318,6 @@ export default function FrameCanvas() {
         trigger: section,
         start: "top top",
         end: "bottom bottom",
-        scrub: true,
         invalidateOnRefresh: true,
         onUpdate: (self) => {
           const progress = Math.min(1, Math.max(0, self.progress));
