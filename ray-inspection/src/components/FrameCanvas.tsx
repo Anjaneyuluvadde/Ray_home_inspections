@@ -11,6 +11,10 @@ const DECODE_CONCURRENCY = 12;
 const MOBILE_BREAKPOINT = 768;
 const FRAME_EASE_FACTOR = 0.12;
 const MAX_DPR = 1.5;
+const IS_PERF_LOG_ENABLED =
+  process.env.NODE_ENV === "development" ||
+  process.env.NEXT_PUBLIC_PERF_LOG === "1";
+const PERF_LOG_INTERVAL_MS = 2000;
 
 export interface FrameDrawStats {
   lastMs: number;
@@ -88,10 +92,20 @@ export default function FrameCanvas() {
     width: 0,
     height: 0,
   });
-  const statsRef = useRef<{ totalMs: number; maxMs: number; draws: number }>({
+  const statsRef = useRef<{
+    totalMs: number;
+    maxMs: number;
+    draws: number;
+    windowTotalMs: number;
+    windowMaxMs: number;
+    windowDraws: number;
+  }>({
     totalMs: 0,
     maxMs: 0,
     draws: 0,
+    windowTotalMs: 0,
+    windowMaxMs: 0,
+    windowDraws: 0,
   });
 
   const { setScrollProgress, registerScrollTrigger, registerLenis } =
@@ -162,24 +176,32 @@ export default function FrameCanvas() {
       const offsetX = (cw - drawWidth) / 2;
       const offsetY = (ch - drawHeight) / 2;
 
-      const t0 = performance.now();
-      ctx.drawImage(bitmap, offsetX, offsetY, drawWidth, drawHeight);
-      const drawMs = performance.now() - t0;
+      if (IS_PERF_LOG_ENABLED) {
+        const t0 = performance.now();
+        ctx.drawImage(bitmap, offsetX, offsetY, drawWidth, drawHeight);
+        const drawMs = performance.now() - t0;
 
-      statsRef.current.draws += 1;
-      statsRef.current.totalMs += drawMs;
-      if (drawMs > statsRef.current.maxMs) {
-        statsRef.current.maxMs = drawMs;
+        const stats = statsRef.current;
+        stats.draws += 1;
+        stats.totalMs += drawMs;
+        if (drawMs > stats.maxMs) {
+          stats.maxMs = drawMs;
+        }
+        stats.windowDraws += 1;
+        stats.windowTotalMs += drawMs;
+        if (drawMs > stats.windowMaxMs) {
+          stats.windowMaxMs = drawMs;
+        }
+
+        window.__RAY_DRAW_STATS__ = {
+          lastMs: Number(drawMs.toFixed(3)),
+          avgMs: Number((stats.totalMs / stats.draws).toFixed(3)),
+          maxMs: Number(stats.maxMs.toFixed(3)),
+          draws: stats.draws,
+        };
+      } else {
+        ctx.drawImage(bitmap, offsetX, offsetY, drawWidth, drawHeight);
       }
-
-      window.__RAY_DRAW_STATS__ = {
-        lastMs: Number(drawMs.toFixed(3)),
-        avgMs: Number(
-          (statsRef.current.totalMs / statsRef.current.draws).toFixed(3)
-        ),
-        maxMs: Number(statsRef.current.maxMs.toFixed(3)),
-        draws: statsRef.current.draws,
-      };
 
       if (exactBitmap && exactBitmap.width > 0) {
         lastDrawnFrameRef.current = clamped;
@@ -471,6 +493,31 @@ export default function FrameCanvas() {
     }, 500);
     return () => window.clearTimeout(timeout);
   }, [isReady]);
+
+  // Dev / opt-in perf logger: report average & worst drawImage time every 2s
+  useEffect(() => {
+    if (!IS_PERF_LOG_ENABLED) return;
+
+    const intervalId = window.setInterval(() => {
+      const stats = statsRef.current;
+      if (stats.windowDraws === 0) return;
+
+      const windowAvg = stats.windowTotalMs / stats.windowDraws;
+      const windowWorst = stats.windowMaxMs;
+      const overallAvg = stats.totalMs / stats.draws;
+      const overallWorst = stats.maxMs;
+
+      console.info(
+        `[FrameCanvas perf] 2s avg: ${windowAvg.toFixed(3)}ms | 2s worst: ${windowWorst.toFixed(3)}ms (${stats.windowDraws} draws) | overall avg: ${overallAvg.toFixed(3)}ms | overall worst: ${overallWorst.toFixed(3)}ms`
+      );
+
+      stats.windowTotalMs = 0;
+      stats.windowMaxMs = 0;
+      stats.windowDraws = 0;
+    }, PERF_LOG_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   return (
     <section
