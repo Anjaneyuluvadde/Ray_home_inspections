@@ -8,6 +8,10 @@ import { useScrollActions } from "@/lib/scroll-context";
 import { useLenis } from "@/hooks/useLenis";
 
 const DECODE_CONCURRENCY = 12;
+const INITIAL_PRELOAD_COUNT = 150;
+const BACKGROUND_DECODE_CONCURRENCY = 2;
+const BACKGROUND_START_DELAY_MS = 1600;
+const GPU_WARMUP_FRAMES = [0, 1, 2, 14, 28, 42, 56, 70] as const;
 const MOBILE_BREAKPOINT = 768;
 const FRAME_EASE_FACTOR = 0.12;
 const MAX_DPR = 1.5;
@@ -36,8 +40,20 @@ function getFrameSrc(index: number): string {
 
 function getEffectiveFrame(rawFrame: number, mobile: boolean): number {
   const clamped = Math.max(0, Math.min(FRAME_COUNT - 1, rawFrame));
-  if (!mobile || clamped === FRAME_COUNT - 1) return clamped;
+  if (
+    !mobile ||
+    clamped < INITIAL_PRELOAD_COUNT ||
+    clamped === FRAME_COUNT - 1
+  ) {
+    return clamped;
+  }
   return clamped - (clamped % 2);
+}
+
+function nextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
 }
 
 async function decodeFrameBitmap(
@@ -143,7 +159,7 @@ export default function FrameCanvas() {
   );
 
   const drawFrame = useCallback(
-    (index: number) => {
+    (index: number, recordPerf = true) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
 
@@ -176,7 +192,7 @@ export default function FrameCanvas() {
       const offsetX = (cw - drawWidth) / 2;
       const offsetY = (ch - drawHeight) / 2;
 
-      if (IS_PERF_LOG_ENABLED) {
+      if (IS_PERF_LOG_ENABLED && recordPerf) {
         const t0 = performance.now();
         ctx.drawImage(bitmap, offsetX, offsetY, drawWidth, drawHeight);
         const drawMs = performance.now() - t0;
@@ -353,7 +369,7 @@ export default function FrameCanvas() {
     ScrollTrigger.refresh();
   }, [isReady]);
 
-  // Pre-decode every frame once with createImageBitmap before scrolling begins (no decoding during scroll)
+  // Pre-decode the first 150 frames before hiding preloader, then warm up the GPU canvas path
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -361,22 +377,19 @@ export default function FrameCanvas() {
 
     const mobile = window.innerWidth < MOBILE_BREAKPOINT;
     isMobileRef.current = mobile;
-    const step = mobile ? 2 : 1;
 
-    const indices: number[] = [];
-    for (let i = 0; i < FRAME_COUNT; i += step) {
-      indices.push(i);
-    }
-    if (mobile && indices[indices.length - 1] !== FRAME_COUNT - 1) {
-      indices.push(FRAME_COUNT - 1);
+    const initialLimit = Math.min(INITIAL_PRELOAD_COUNT, FRAME_COUNT);
+    const initialIndices: number[] = [];
+    for (let i = 0; i < initialLimit; i += 1) {
+      initialIndices.push(i);
     }
 
     let completed = 0;
-    const total = indices.length;
+    const total = initialIndices.length;
 
-    async function preloadBitmaps() {
+    async function preloadInitialBitmaps() {
       await runPool(
-        indices,
+        initialIndices,
         DECODE_CONCURRENCY,
         isCancelled,
         async (index) => {
@@ -399,13 +412,6 @@ export default function FrameCanvas() {
 
           if (bitmap) {
             framesRef.current[index] = bitmap;
-            if (
-              index ===
-              getEffectiveFrame(roundedFrameRef.current, isMobileRef.current)
-            ) {
-              lastDrawnFrameRef.current = -1;
-              drawFrame(index);
-            }
           }
 
           completed += 1;
@@ -416,14 +422,43 @@ export default function FrameCanvas() {
       if (cancelled) return;
 
       setLoadPercent(100);
-      setIsReady(true);
+
+      // Warm up Skia/GPU texture upload path while canvas is still hidden behind preloader
+      for (const warmupIndex of GPU_WARMUP_FRAMES) {
+        if (cancelled) return;
+        drawFrame(warmupIndex, false);
+        await nextAnimationFrame();
+      }
+
+      if (cancelled) return;
+
+      const ctx = ctxRef.current;
+      const { width: cw, height: ch } = sizeRef.current;
+      if (ctx && cw > 0 && ch > 0) {
+        ctx.clearRect(0, 0, cw, ch);
+      }
+
+      if (IS_PERF_LOG_ENABLED) {
+        statsRef.current = {
+          totalMs: 0,
+          maxMs: 0,
+          draws: 0,
+          windowTotalMs: 0,
+          windowMaxMs: 0,
+          windowDraws: 0,
+        };
+      }
+
       lastDrawnFrameRef.current = -1;
       drawFrame(
-        getEffectiveFrame(roundedFrameRef.current, isMobileRef.current)
+        getEffectiveFrame(roundedFrameRef.current, isMobileRef.current),
+        false
       );
+
+      setIsReady(true);
     }
 
-    void preloadBitmaps();
+    void preloadInitialBitmaps();
 
     const framesSnapshot = framesRef.current;
     return () => {
@@ -436,9 +471,65 @@ export default function FrameCanvas() {
     };
   }, [drawFrame]);
 
-  // Backfill remaining frames if resized from mobile up to desktop
+  // Background-decode remaining frames (150-333) at concurrency 2, delayed >= 1.5s after preloader hides
   useEffect(() => {
-    if (!needsDesktopBackfill || !isReady) return;
+    if (preloaderMounted) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+
+    const step = isMobileRef.current ? 2 : 1;
+    const remainingIndices: number[] = [];
+    for (let i = INITIAL_PRELOAD_COUNT; i < FRAME_COUNT; i += step) {
+      if (!framesRef.current[i]) {
+        remainingIndices.push(i);
+      }
+    }
+    if (
+      isMobileRef.current &&
+      FRAME_COUNT - 1 >= INITIAL_PRELOAD_COUNT &&
+      remainingIndices[remainingIndices.length - 1] !== FRAME_COUNT - 1 &&
+      !framesRef.current[FRAME_COUNT - 1]
+    ) {
+      remainingIndices.push(FRAME_COUNT - 1);
+    }
+
+    if (remainingIndices.length === 0) return;
+
+    const timerId = window.setTimeout(() => {
+      if (cancelled) return;
+      void runPool(
+        remainingIndices,
+        BACKGROUND_DECODE_CONCURRENCY,
+        isCancelled,
+        async (index) => {
+          if (framesRef.current[index]) return;
+          const bitmap = await decodeFrameBitmap(
+            getFrameSrc(index),
+            controller.signal
+          );
+          if (cancelled) {
+            bitmap?.close();
+            return;
+          }
+          if (bitmap) {
+            framesRef.current[index] = bitmap;
+          }
+        }
+      );
+    }, BACKGROUND_START_DELAY_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      controller.abort();
+    };
+  }, [preloaderMounted]);
+
+  // Backfill remaining frames if resized from mobile up to desktop (after preloader has hidden)
+  useEffect(() => {
+    if (!needsDesktopBackfill || preloaderMounted) return;
 
     const controller = new AbortController();
     let cancelled = false;
@@ -453,7 +544,7 @@ export default function FrameCanvas() {
 
     void runPool(
       missingIndices,
-      DECODE_CONCURRENCY,
+      BACKGROUND_DECODE_CONCURRENCY,
       () => cancelled,
       async (index) => {
         if (framesRef.current[index]) return;
@@ -475,7 +566,7 @@ export default function FrameCanvas() {
       cancelled = true;
       controller.abort();
     };
-  }, [isReady, needsDesktopBackfill]);
+  }, [needsDesktopBackfill, preloaderMounted]);
 
   // Remove preloader from DOM after fade-out completes
   useEffect(() => {

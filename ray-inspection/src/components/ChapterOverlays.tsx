@@ -224,7 +224,7 @@ export default function ChapterOverlays() {
                 </span>
               </div>
 
-              <h2 className="text-xl font-semibold leading-snug tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.4)] sm:text-2xl">
+              <h2 className="text-xl font-semibold leading-snug tracking-tight text-white sm:text-2xl">
                 {chapter.headline}
               </h2>
 
