@@ -32,7 +32,7 @@ export default function Navbar() {
         setMenuOpen(false);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, { passive: true });
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
 

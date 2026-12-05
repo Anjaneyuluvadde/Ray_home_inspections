@@ -160,7 +160,9 @@ export default function ChapterOverlays() {
           };
         });
         window.addEventListener("mousemove", onMouseMove, { passive: true });
-        document.documentElement.addEventListener("mouseleave", onMouseLeave);
+        document.documentElement.addEventListener("mouseleave", onMouseLeave, {
+          passive: true,
+        });
         attached = true;
       } else if (!shouldEnable && attached) {
         window.removeEventListener("mousemove", onMouseMove);

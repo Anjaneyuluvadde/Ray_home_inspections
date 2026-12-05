@@ -124,7 +124,9 @@ export default function CustomCursor() {
     document.addEventListener("mouseover", onMouseOver, { passive: true });
     window.addEventListener("mousedown", onMouseDown, { passive: true });
     window.addEventListener("mouseup", onMouseUp, { passive: true });
-    document.documentElement.addEventListener("mouseleave", onMouseLeave);
+    document.documentElement.addEventListener("mouseleave", onMouseLeave, {
+      passive: true,
+    });
 
     return () => {
       window.removeEventListener("mousemove", onMouseMove);
