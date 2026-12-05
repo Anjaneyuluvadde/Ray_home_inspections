@@ -26,14 +26,12 @@ export default function ChapterOverlays() {
           el,
           {
             opacity: 0,
-            y: 24,
-            filter: "blur(10px)",
+            y: 22,
           },
           {
             opacity: 1,
             y: 0,
-            filter: "blur(0px)",
-            duration: 0.18,
+            duration: 0.14,
             ease: "power3.out",
           },
           0
@@ -44,17 +42,15 @@ export default function ChapterOverlays() {
           {
             opacity: 1,
             y: 0,
-            filter: "blur(0px)",
           },
           {
             opacity: 0,
-            y: -16,
-            filter: "blur(8px)",
-            duration: 0.18,
+            y: -14,
+            duration: 0.14,
             ease: "power2.inOut",
             immediateRender: false,
           },
-          0.82
+          0.86
         );
 
         timelines[index] = tl;
@@ -216,7 +212,7 @@ export default function ChapterOverlays() {
                 cardRefs.current[index] = el;
               }}
               style={{ opacity: 0, visibility: "hidden" }}
-              className="will-change-[transform,opacity,filter] rounded-2xl border border-white/15 bg-neutral-950/65 p-5 shadow-[0_16px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/25 backdrop-blur-xl sm:p-6"
+              className="will-change-transform rounded-2xl border border-white/15 bg-neutral-950/88 p-5 shadow-[0_16px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/25 sm:p-6"
             >
               <div className="mb-2.5 flex items-center gap-2.5">
                 <span

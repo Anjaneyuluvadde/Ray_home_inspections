@@ -11,7 +11,7 @@ export default function FloatingWhatsApp() {
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Chat with RAY on WhatsApp"
-      className="fixed bottom-5 right-4 z-30 flex items-center gap-2 rounded-full border border-white/15 bg-neutral-950/80 p-3 text-white shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-xl transition-transform duration-200 hover:scale-[1.04] hover:border-white/30 active:scale-[0.97] sm:bottom-7 sm:right-8 sm:px-4 sm:py-2.5"
+      className="fixed bottom-5 right-4 z-30 flex items-center gap-2 rounded-full border border-white/15 bg-neutral-950/90 p-3 text-white shadow-[0_12px_32px_rgba(0,0,0,0.45)] transition-transform duration-200 hover:scale-[1.04] hover:border-white/30 active:scale-[0.97] sm:bottom-7 sm:right-8 sm:px-4 sm:py-2.5"
     >
       <svg
         viewBox="0 0 24 24"

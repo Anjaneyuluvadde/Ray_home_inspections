@@ -16,7 +16,7 @@ export default function AmbientEffects() {
       {/* Ultra-subtle tiled film grain */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-[6] opacity-[0.03] mix-blend-overlay"
+        className="pointer-events-none fixed inset-0 z-[6] opacity-[0.025]"
         style={{
           backgroundImage: FILM_GRAIN_SVG,
           backgroundRepeat: "repeat",

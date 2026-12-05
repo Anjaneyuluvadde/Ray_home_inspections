@@ -7,10 +7,23 @@ import { brand, FRAME_COUNT } from "@/lib/content";
 import { useScrollActions } from "@/lib/scroll-context";
 import { useLenis } from "@/hooks/useLenis";
 
-const PRELOAD_FRAME_LIMIT = Math.min(150, FRAME_COUNT);
-const PRELOAD_CONCURRENCY = 10;
-const BACKGROUND_CONCURRENCY = 6;
+const DECODE_CONCURRENCY = 12;
 const MOBILE_BREAKPOINT = 768;
+const FRAME_EASE_FACTOR = 0.12;
+const MAX_DPR = 1.5;
+
+export interface FrameDrawStats {
+  lastMs: number;
+  avgMs: number;
+  maxMs: number;
+  draws: number;
+}
+
+declare global {
+  interface Window {
+    __RAY_DRAW_STATS__?: FrameDrawStats;
+  }
+}
 
 function getFrameSrc(index: number): string {
   const frameNumber = String(index + 1).padStart(4, "0");
@@ -23,28 +36,19 @@ function getEffectiveFrame(rawFrame: number, mobile: boolean): number {
   return clamped - (clamped % 2);
 }
 
-function loadAndDecodeFrame(src: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.decoding = "async";
-
-    img.onload = async () => {
-      try {
-        if (typeof img.decode === "function") {
-          await img.decode();
-        }
-      } catch {
-        // Fallback: onload already completed, image can still be drawn
-      }
-      resolve(img);
-    };
-
-    img.onerror = () => {
-      resolve(null);
-    };
-
-    img.src = src;
-  });
+async function decodeFrameBitmap(
+  src: string,
+  signal: AbortSignal
+): Promise<ImageBitmap | null> {
+  try {
+    const response = await fetch(src, { signal });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    if (signal.aborted) return null;
+    return await createImageBitmap(blob);
+  } catch {
+    return null;
+  }
 }
 
 async function runPool(
@@ -69,19 +73,25 @@ async function runPool(
 
 export default function FrameCanvas() {
   const sectionRef = useRef<HTMLElement | null>(null);
-  const pinRef = useRef<HTMLDivElement | null>(null);
+  const stickyRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const framesRef = useRef<(HTMLImageElement | null)[]>(
-    new Array<HTMLImageElement | null>(FRAME_COUNT).fill(null)
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const framesRef = useRef<(ImageBitmap | null)[]>(
+    new Array<ImageBitmap | null>(FRAME_COUNT).fill(null)
   );
   const isMobileRef = useRef<boolean>(false);
-  const currentFrameRef = useRef<number>(0);
-  const targetDrawFrameRef = useRef<number>(0);
+  const targetFrameRef = useRef<number>(0);
+  const easedFrameRef = useRef<number>(0);
+  const roundedFrameRef = useRef<number>(0);
   const lastDrawnFrameRef = useRef<number>(-1);
-  const rafIdRef = useRef<number | null>(null);
   const sizeRef = useRef<{ width: number; height: number }>({
     width: 0,
     height: 0,
+  });
+  const statsRef = useRef<{ totalMs: number; maxMs: number; draws: number }>({
+    totalMs: 0,
+    maxMs: 0,
+    draws: 0,
   });
 
   const { setScrollProgress, registerScrollTrigger, registerLenis } =
@@ -95,48 +105,55 @@ export default function FrameCanvas() {
 
   useLenis({ locked: !isReady, onInstance: registerLenis });
 
-  const findNearestLoadedFrame = useCallback((index: number): HTMLImageElement | null => {
-    const exact = framesRef.current[index];
-    if (exact && exact.naturalWidth > 0) return exact;
+  const findNearestLoadedBitmap = useCallback(
+    (index: number): ImageBitmap | null => {
+      const exact = framesRef.current[index];
+      if (exact && exact.width > 0) return exact;
 
-    for (let offset = 1; offset < FRAME_COUNT; offset += 1) {
-      const prev = index - offset;
-      if (prev >= 0) {
-        const prevImg = framesRef.current[prev];
-        if (prevImg && prevImg.naturalWidth > 0) return prevImg;
+      for (let offset = 1; offset < FRAME_COUNT; offset += 1) {
+        const prev = index - offset;
+        if (prev >= 0) {
+          const prevBmp = framesRef.current[prev];
+          if (prevBmp && prevBmp.width > 0) return prevBmp;
+        }
+        const next = index + offset;
+        if (next < FRAME_COUNT) {
+          const nextBmp = framesRef.current[next];
+          if (nextBmp && nextBmp.width > 0) return nextBmp;
+        }
       }
-      const next = index + offset;
-      if (next < FRAME_COUNT) {
-        const nextImg = framesRef.current[next];
-        if (nextImg && nextImg.naturalWidth > 0) return nextImg;
-      }
-    }
 
-    return null;
-  }, []);
+      return null;
+    },
+    []
+  );
 
   const drawFrame = useCallback(
     (index: number) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
 
-      const ctx = canvas.getContext("2d", { alpha: false });
+      let ctx = ctxRef.current;
+      if (!ctx) {
+        ctx = canvas.getContext("2d", { alpha: false });
+        ctxRef.current = ctx;
+      }
       if (!ctx) return;
 
       const clamped = Math.max(0, Math.min(FRAME_COUNT - 1, index));
-      const exactImg = framesRef.current[clamped];
-      const img =
-        exactImg && exactImg.naturalWidth > 0
-          ? exactImg
-          : findNearestLoadedFrame(clamped);
+      const exactBitmap = framesRef.current[clamped];
+      const bitmap =
+        exactBitmap && exactBitmap.width > 0
+          ? exactBitmap
+          : findNearestLoadedBitmap(clamped);
 
-      if (!img || img.naturalWidth === 0 || img.naturalHeight === 0) return;
+      if (!bitmap || bitmap.width === 0 || bitmap.height === 0) return;
 
       const { width: cw, height: ch } = sizeRef.current;
       if (cw === 0 || ch === 0) return;
 
-      const iw = img.naturalWidth;
-      const ih = img.naturalHeight;
+      const iw = bitmap.width;
+      const ih = bitmap.height;
 
       // Cover-fit scaling: fill canvas while preserving aspect ratio, centred
       const scale = Math.max(cw / iw, ch / ih);
@@ -145,39 +162,41 @@ export default function FrameCanvas() {
       const offsetX = (cw - drawWidth) / 2;
       const offsetY = (ch - drawHeight) / 2;
 
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(img, offsetX, offsetY, drawWidth, drawHeight);
+      const t0 = performance.now();
+      ctx.drawImage(bitmap, offsetX, offsetY, drawWidth, drawHeight);
+      const drawMs = performance.now() - t0;
 
-      if (exactImg && exactImg.naturalWidth > 0) {
+      statsRef.current.draws += 1;
+      statsRef.current.totalMs += drawMs;
+      if (drawMs > statsRef.current.maxMs) {
+        statsRef.current.maxMs = drawMs;
+      }
+
+      window.__RAY_DRAW_STATS__ = {
+        lastMs: Number(drawMs.toFixed(3)),
+        avgMs: Number(
+          (statsRef.current.totalMs / statsRef.current.draws).toFixed(3)
+        ),
+        maxMs: Number(statsRef.current.maxMs.toFixed(3)),
+        draws: statsRef.current.draws,
+      };
+
+      if (exactBitmap && exactBitmap.width > 0) {
         lastDrawnFrameRef.current = clamped;
       }
     },
-    [findNearestLoadedFrame]
+    [findNearestLoadedBitmap]
   );
-
-  const scheduleDraw = useCallback(() => {
-    if (rafIdRef.current !== null) return;
-
-    rafIdRef.current = window.requestAnimationFrame(() => {
-      rafIdRef.current = null;
-      const frameToDraw = targetDrawFrameRef.current;
-      if (frameToDraw !== lastDrawnFrameRef.current) {
-        drawFrame(frameToDraw);
-      }
-    });
-  }, [drawFrame]);
 
   const syncCanvasSize = useCallback(() => {
     const canvas = canvasRef.current;
-    const pinContainer = pinRef.current;
-    if (!canvas || !pinContainer) return;
+    const stickyContainer = stickyRef.current;
+    if (!canvas || !stickyContainer) return;
 
-    const rect = pinContainer.getBoundingClientRect();
+    const rect = stickyContainer.getBoundingClientRect();
     const width = rect.width || window.innerWidth;
     const height = rect.height || window.innerHeight;
-    // Cap DPR at 2 for steady 60 FPS while remaining sharp on retina displays
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
 
     const wasMobile = isMobileRef.current;
     const nowMobile = width < MOBILE_BREAKPOINT;
@@ -192,31 +211,30 @@ export default function FrameCanvas() {
     canvas.height = Math.round(height * dpr);
 
     const ctx = canvas.getContext("2d", { alpha: false });
+    ctxRef.current = ctx;
     if (ctx) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "medium";
     }
 
-    targetDrawFrameRef.current = getEffectiveFrame(
-      currentFrameRef.current,
-      nowMobile
-    );
-    // Force redraw onto newly sized backing buffer
+    const drawIndex = getEffectiveFrame(roundedFrameRef.current, nowMobile);
     lastDrawnFrameRef.current = -1;
-    drawFrame(targetDrawFrameRef.current);
+    drawFrame(drawIndex);
   }, [drawFrame]);
 
   // Resize & retina DPR handling
   useEffect(() => {
     syncCanvasSize();
 
-    const pinContainer = pinRef.current;
+    const stickyContainer = stickyRef.current;
     const observer =
-      typeof ResizeObserver !== "undefined" && pinContainer
+      typeof ResizeObserver !== "undefined" && stickyContainer
         ? new ResizeObserver(() => syncCanvasSize())
         : null;
 
-    if (observer && pinContainer) {
-      observer.observe(pinContainer);
+    if (observer && stickyContainer) {
+      observer.observe(stickyContainer);
     }
 
     window.addEventListener("resize", syncCanvasSize, { passive: true });
@@ -227,69 +245,88 @@ export default function FrameCanvas() {
     };
   }, [syncCanvasSize]);
 
-  // One pinned GSAP ScrollTrigger section (~600vh), scrubbing frames strictly on scroll
+  // ScrollTrigger progress on 600vh wrapper (no pin) + single gsap.ticker frame easing loop
   useEffect(() => {
     const section = sectionRef.current;
-    const pinContainer = pinRef.current;
-    if (!section || !pinContainer) return;
+    if (!section) return;
 
     gsap.registerPlugin(ScrollTrigger);
+
+    const onFrameTick = () => {
+      const current = easedFrameRef.current;
+      const target = targetFrameRef.current;
+      const diff = target - current;
+
+      if (Math.abs(diff) < 0.0005) {
+        if (current !== target) {
+          easedFrameRef.current = target;
+          const settledRounded = Math.round(target);
+          setScrollProgress(target / (FRAME_COUNT - 1), settledRounded);
+          if (settledRounded !== roundedFrameRef.current) {
+            roundedFrameRef.current = settledRounded;
+            const drawIndex = getEffectiveFrame(
+              settledRounded,
+              isMobileRef.current
+            );
+            if (drawIndex !== lastDrawnFrameRef.current) {
+              drawFrame(drawIndex);
+            }
+          }
+        }
+        return;
+      }
+
+      const next = current + diff * FRAME_EASE_FACTOR;
+      easedFrameRef.current = next;
+
+      const rounded = Math.round(next);
+      setScrollProgress(next / (FRAME_COUNT - 1), rounded);
+
+      if (rounded !== roundedFrameRef.current) {
+        roundedFrameRef.current = rounded;
+        const drawIndex = getEffectiveFrame(rounded, isMobileRef.current);
+        if (drawIndex !== lastDrawnFrameRef.current) {
+          drawFrame(drawIndex);
+        }
+      }
+    };
 
     const ctx = gsap.context(() => {
       const trigger = ScrollTrigger.create({
         trigger: section,
-        pin: pinContainer,
-        pinSpacing: false,
         start: "top top",
         end: "bottom bottom",
         scrub: true,
         invalidateOnRefresh: true,
         onUpdate: (self) => {
           const progress = Math.min(1, Math.max(0, self.progress));
-          const nextFrame = Math.floor(progress * (FRAME_COUNT - 1));
-          setScrollProgress(progress, nextFrame);
-
-          if (nextFrame !== currentFrameRef.current) {
-            currentFrameRef.current = nextFrame;
-            const nextDrawFrame = getEffectiveFrame(
-              nextFrame,
-              isMobileRef.current
-            );
-            if (nextDrawFrame !== targetDrawFrameRef.current) {
-              targetDrawFrameRef.current = nextDrawFrame;
-              scheduleDraw();
-            }
-          }
+          targetFrameRef.current = progress * (FRAME_COUNT - 1);
         },
       });
 
       registerScrollTrigger(trigger);
 
-      // Sync initial scroll progress (e.g. if page reloaded mid-scroll)
       const initialProgress = Math.min(1, Math.max(0, trigger.progress));
-      const initialFrame = Math.floor(initialProgress * (FRAME_COUNT - 1));
-      setScrollProgress(initialProgress, initialFrame);
-      if (initialFrame !== currentFrameRef.current) {
-        currentFrameRef.current = initialFrame;
-        targetDrawFrameRef.current = getEffectiveFrame(
-          initialFrame,
-          isMobileRef.current
-        );
-        scheduleDraw();
-      }
+      const initialTarget = initialProgress * (FRAME_COUNT - 1);
+      targetFrameRef.current = initialTarget;
+      easedFrameRef.current = initialTarget;
+      roundedFrameRef.current = Math.round(initialTarget);
+      setScrollProgress(initialProgress, roundedFrameRef.current);
+      drawFrame(
+        getEffectiveFrame(roundedFrameRef.current, isMobileRef.current)
+      );
     }, sectionRef);
 
+    gsap.ticker.add(onFrameTick);
+
     return () => {
+      gsap.ticker.remove(onFrameTick);
       registerScrollTrigger(null);
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
       ctx.revert();
     };
-  }, [registerScrollTrigger, scheduleDraw, setScrollProgress]);
+  }, [drawFrame, registerScrollTrigger, setScrollProgress]);
 
-  // Lock page scroll while initial frames are preloading, refresh ScrollTrigger once ready
+  // Lock page scroll while frames are pre-decoding, refresh ScrollTrigger once ready
   useEffect(() => {
     if (!isReady) {
       const prevOverflow = document.body.style.overflow;
@@ -302,8 +339,9 @@ export default function FrameCanvas() {
     ScrollTrigger.refresh();
   }, [isReady]);
 
-  // Preload first 150 frames (or every 2nd frame on mobile), then cache remaining frames in the background
+  // Pre-decode every frame once with createImageBitmap before scrolling begins (no decoding during scroll)
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
     const isCancelled = () => cancelled;
 
@@ -311,52 +349,53 @@ export default function FrameCanvas() {
     isMobileRef.current = mobile;
     const step = mobile ? 2 : 1;
 
-    const preloadIndices: number[] = [];
-    for (let i = 0; i < PRELOAD_FRAME_LIMIT; i += step) {
-      preloadIndices.push(i);
+    const indices: number[] = [];
+    for (let i = 0; i < FRAME_COUNT; i += step) {
+      indices.push(i);
     }
-
-    const backgroundIndices: number[] = [];
-    for (let i = PRELOAD_FRAME_LIMIT; i < FRAME_COUNT; i += step) {
-      backgroundIndices.push(i);
-    }
-    if (
-      mobile &&
-      backgroundIndices[backgroundIndices.length - 1] !== FRAME_COUNT - 1
-    ) {
-      backgroundIndices.push(FRAME_COUNT - 1);
+    if (mobile && indices[indices.length - 1] !== FRAME_COUNT - 1) {
+      indices.push(FRAME_COUNT - 1);
     }
 
     let completed = 0;
-    const preloadTotal = preloadIndices.length;
+    const total = indices.length;
 
-    async function loadSequence() {
+    async function preloadBitmaps() {
       await runPool(
-        preloadIndices,
-        PRELOAD_CONCURRENCY,
+        indices,
+        DECODE_CONCURRENCY,
         isCancelled,
         async (index) => {
           if (framesRef.current[index]) {
             completed += 1;
             if (!cancelled) {
-              setLoadPercent(Math.round((completed / preloadTotal) * 100));
+              setLoadPercent(Math.round((completed / total) * 100));
             }
             return;
           }
 
-          const img = await loadAndDecodeFrame(getFrameSrc(index));
-          if (cancelled) return;
+          const bitmap = await decodeFrameBitmap(
+            getFrameSrc(index),
+            controller.signal
+          );
+          if (cancelled) {
+            bitmap?.close();
+            return;
+          }
 
-          if (img) {
-            framesRef.current[index] = img;
-            if (index === targetDrawFrameRef.current) {
+          if (bitmap) {
+            framesRef.current[index] = bitmap;
+            if (
+              index ===
+              getEffectiveFrame(roundedFrameRef.current, isMobileRef.current)
+            ) {
               lastDrawnFrameRef.current = -1;
-              scheduleDraw();
+              drawFrame(index);
             }
           }
 
           completed += 1;
-          setLoadPercent(Math.round((completed / preloadTotal) * 100));
+          setLoadPercent(Math.round((completed / total) * 100));
         }
       );
 
@@ -365,38 +404,29 @@ export default function FrameCanvas() {
       setLoadPercent(100);
       setIsReady(true);
       lastDrawnFrameRef.current = -1;
-      scheduleDraw();
-
-      if (backgroundIndices.length > 0) {
-        void runPool(
-          backgroundIndices,
-          BACKGROUND_CONCURRENCY,
-          isCancelled,
-          async (index) => {
-            if (framesRef.current[index]) return;
-            const img = await loadAndDecodeFrame(getFrameSrc(index));
-            if (cancelled || !img) return;
-            framesRef.current[index] = img;
-            if (index === targetDrawFrameRef.current) {
-              lastDrawnFrameRef.current = -1;
-              scheduleDraw();
-            }
-          }
-        );
-      }
+      drawFrame(
+        getEffectiveFrame(roundedFrameRef.current, isMobileRef.current)
+      );
     }
 
-    void loadSequence();
+    void preloadBitmaps();
 
+    const framesSnapshot = framesRef.current;
     return () => {
       cancelled = true;
+      controller.abort();
+      for (let i = 0; i < framesSnapshot.length; i += 1) {
+        framesSnapshot[i]?.close();
+        framesSnapshot[i] = null;
+      }
     };
-  }, [scheduleDraw]);
+  }, [drawFrame]);
 
-  // Backfill skipped odd frames if resized from mobile to desktop
+  // Backfill remaining frames if resized from mobile up to desktop
   useEffect(() => {
     if (!needsDesktopBackfill || !isReady) return;
 
+    const controller = new AbortController();
     let cancelled = false;
     const missingIndices: number[] = [];
     for (let i = 0; i < FRAME_COUNT; i += 1) {
@@ -409,24 +439,29 @@ export default function FrameCanvas() {
 
     void runPool(
       missingIndices,
-      BACKGROUND_CONCURRENCY,
+      DECODE_CONCURRENCY,
       () => cancelled,
       async (index) => {
         if (framesRef.current[index]) return;
-        const img = await loadAndDecodeFrame(getFrameSrc(index));
-        if (cancelled || !img) return;
-        framesRef.current[index] = img;
-        if (index === targetDrawFrameRef.current) {
-          lastDrawnFrameRef.current = -1;
-          scheduleDraw();
+        const bitmap = await decodeFrameBitmap(
+          getFrameSrc(index),
+          controller.signal
+        );
+        if (cancelled) {
+          bitmap?.close();
+          return;
+        }
+        if (bitmap) {
+          framesRef.current[index] = bitmap;
         }
       }
     );
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [isReady, needsDesktopBackfill, scheduleDraw]);
+  }, [isReady, needsDesktopBackfill]);
 
   // Remove preloader from DOM after fade-out completes
   useEffect(() => {
@@ -442,7 +477,7 @@ export default function FrameCanvas() {
       ref={sectionRef}
       className="relative h-[600vh] w-full bg-neutral-950"
     >
-      <div ref={pinRef} className="h-screen w-screen overflow-hidden">
+      <div ref={stickyRef} className="sticky top-0 h-screen w-full overflow-hidden">
         <canvas
           ref={canvasRef}
           className="block h-full w-full"

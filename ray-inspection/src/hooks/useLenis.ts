@@ -25,12 +25,12 @@ export function useLenis(options: UseLenisOptions = {}) {
     gsap.registerPlugin(ScrollTrigger);
 
     const lenis = new Lenis({
-      lerp: 0.075,
+      lerp: 0.1,
       smoothWheel: true,
-      wheelMultiplier: 0.85,
-      touchMultiplier: 1.15,
+      wheelMultiplier: 1,
+      touchMultiplier: 1.2,
       autoRaf: false,
-      anchors: { duration: 1.4 },
+      anchors: { duration: 1.2 },
     });
 
     lenisRef.current = lenis;
@@ -64,7 +64,6 @@ export function useLenis(options: UseLenisOptions = {}) {
     } else {
       lenis.start();
       lenis.resize();
-      ScrollTrigger.refresh();
     }
   }, [locked]);
 

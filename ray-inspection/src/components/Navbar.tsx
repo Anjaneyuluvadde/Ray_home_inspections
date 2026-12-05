@@ -38,9 +38,9 @@ export default function Navbar() {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-40 transition-all duration-300 ${
+      className={`fixed inset-x-0 top-0 z-40 transition-[background-color,border-color,box-shadow] duration-300 ${
         scrolled
-          ? "border-b border-white/10 bg-neutral-950/80 shadow-[0_8px_32px_rgba(0,0,0,0.35)] backdrop-blur-xl"
+          ? "border-b border-white/10 bg-neutral-950/92 shadow-[0_8px_32px_rgba(0,0,0,0.35)]"
           : "border-b border-transparent bg-gradient-to-b from-black/45 via-black/15 to-transparent"
       }`}
     >
@@ -82,7 +82,7 @@ export default function Navbar() {
             }
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55 md:hidden"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-neutral-950/85 text-white transition-colors hover:bg-neutral-900 md:hidden"
           >
             <span className="sr-only">Menu</span>
             <div className="flex w-4 flex-col gap-1.5">
@@ -102,7 +102,7 @@ export default function Navbar() {
       </div>
 
       {menuOpen && (
-        <div className="absolute right-6 top-full mt-2 w-60 rounded-2xl border border-white/10 bg-neutral-950/90 p-4 shadow-2xl backdrop-blur-xl md:hidden">
+        <div className="absolute right-6 top-full mt-2 w-60 rounded-2xl border border-white/10 bg-neutral-950/95 p-4 shadow-2xl md:hidden">
           <div className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => (
               <a
