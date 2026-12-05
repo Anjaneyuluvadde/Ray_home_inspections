@@ -13,8 +13,9 @@ const INITIAL_PRELOAD_COUNT = 150;
 const BACKGROUND_DECODE_CONCURRENCY = 2;
 const BACKGROUND_START_DELAY_MS = 1600;
 const GPU_WARMUP_FRAMES = [0, 1, 2, 14, 28, 42, 56, 70] as const;
-const AUTO_SNAP_DURATION_S = 1.1;
-const AUTO_SNAP_COOLDOWN_MS = 900;
+const AUTO_SNAP_DURATION_S = 2.1;
+const AUTO_SNAP_COOLDOWN_MS = 1350;
+const AUTO_SNAP_EASING = (t: number) => 1 - Math.pow(1 - t, 3);
 const AUTO_SNAP_WHEEL_THRESHOLD = 10;
 const AUTO_SNAP_TOUCH_THRESHOLD = 36;
 const AUTO_SNAP_STOP_EPSILON = 0.015;
@@ -427,7 +428,10 @@ export default function FrameCanvas() {
 
       if (targetY !== null) {
         cooldownUntil = performance.now() + AUTO_SNAP_COOLDOWN_MS;
-        lenis.scrollTo(targetY, { duration: AUTO_SNAP_DURATION_S });
+        lenis.scrollTo(targetY, {
+          duration: AUTO_SNAP_DURATION_S,
+          easing: AUTO_SNAP_EASING,
+        });
       }
     };
 
