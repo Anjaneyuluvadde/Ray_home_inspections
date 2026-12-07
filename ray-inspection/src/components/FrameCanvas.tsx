@@ -10,15 +10,17 @@ import { useLenis } from "@/hooks/useLenis";
 
 const DECODE_CONCURRENCY = 12;
 const INITIAL_PRELOAD_COUNT = 150;
-const BACKGROUND_DECODE_CONCURRENCY = 2;
-const BACKGROUND_START_DELAY_MS = 1600;
+const BACKGROUND_DECODE_CONCURRENCY = 4;
+const BACKGROUND_START_DELAY_MS = 450;
 const GPU_WARMUP_FRAMES = [0, 1, 2, 14, 28, 42, 56, 70] as const;
-const AUTO_SNAP_DURATION_S = 2.1;
-const AUTO_SNAP_COOLDOWN_MS = 1350;
-const AUTO_SNAP_EASING = (t: number) => 1 - Math.pow(1 - t, 3);
+const AUTO_SNAP_MIN_DURATION_S = 0.78;
+const AUTO_SNAP_MAX_DURATION_S = 1.65;
+const AUTO_SNAP_MIN_LOCK_MS = 180;
+const AUTO_SNAP_GESTURE_GAP_MS = 160;
 const AUTO_SNAP_WHEEL_THRESHOLD = 10;
 const AUTO_SNAP_TOUCH_THRESHOLD = 36;
 const AUTO_SNAP_STOP_EPSILON = 0.015;
+const AUTO_SNAP_EASING = (t: number) => Math.sin((t * Math.PI) / 2);
 const MOBILE_BREAKPOINT = 768;
 const FRAME_EASE_FACTOR = 0.12;
 const MAX_DPR = 1.5;
@@ -386,11 +388,16 @@ export default function FrameCanvas() {
     };
   }, [drawFrame, registerScrollTrigger, setScrollProgress]);
 
-  // Optional hero snap-point auto-scroll: glide cleanly from one snap stop to the next on scroll input
+  // Optional hero snap-point auto-scroll: glide cleanly from one snap stop to the next without stalling
   useEffect(() => {
     if (!autoSnapEnabled || !isReady) return;
 
-    let cooldownUntil = 0;
+    let lastStepMs = 0;
+    let lastWheelMs = 0;
+    let lastWheelAbsDelta = 0;
+    let lastDirection: 1 | -1 | 0 = 0;
+    let targetProgressUntilMs = 0;
+    let activeTargetProgress = 0;
     let touchStartY: number | null = null;
 
     const stepSnap = (direction: 1 | -1) => {
@@ -401,35 +408,60 @@ export default function FrameCanvas() {
       const span = trigger.end - trigger.start;
       if (span <= 0) return;
 
-      const currentProgress = Math.min(
+      const now = performance.now();
+      const scrollProgress = Math.min(
         1,
         Math.max(0, (window.scrollY - trigger.start) / span)
       );
+      const baseProgress =
+        now < targetProgressUntilMs
+          ? Math.min(1, Math.max(0, activeTargetProgress))
+          : scrollProgress;
 
+      let targetProgress: number | null = null;
       let targetY: number | null = null;
+
       if (direction > 0) {
+        if (now < targetProgressUntilMs && activeTargetProgress > 1) return;
         const nextChapter = chapters.find(
-          (chapter) => chapter.snap > currentProgress + AUTO_SNAP_STOP_EPSILON
+          (chapter) => chapter.snap > baseProgress + AUTO_SNAP_STOP_EPSILON
         );
-        targetY = nextChapter
-          ? trigger.start + span * nextChapter.snap
-          : trigger.end + 4;
+        if (nextChapter) {
+          targetProgress = nextChapter.snap;
+          targetY = trigger.start + span * nextChapter.snap;
+        } else {
+          targetProgress = 1.01;
+          targetY = trigger.end + 4;
+        }
       } else {
         for (let i = chapters.length - 1; i >= 0; i -= 1) {
-          if (chapters[i].snap < currentProgress - AUTO_SNAP_STOP_EPSILON) {
+          if (chapters[i].snap < baseProgress - AUTO_SNAP_STOP_EPSILON) {
+            targetProgress = chapters[i].snap;
             targetY = trigger.start + span * chapters[i].snap;
             break;
           }
         }
         if (targetY === null && window.scrollY > trigger.start + 2) {
+          targetProgress = 0;
           targetY = trigger.start;
         }
       }
 
-      if (targetY !== null) {
-        cooldownUntil = performance.now() + AUTO_SNAP_COOLDOWN_MS;
+      if (targetY !== null && targetProgress !== null) {
+        const progressDelta = Math.abs(targetProgress - scrollProgress);
+        const frameDelta = progressDelta * (FRAME_COUNT - 1);
+        const duration = Math.min(
+          AUTO_SNAP_MAX_DURATION_S,
+          Math.max(AUTO_SNAP_MIN_DURATION_S, 0.55 + frameDelta * 0.013)
+        );
+
+        lastStepMs = now;
+        lastDirection = direction;
+        activeTargetProgress = targetProgress;
+        targetProgressUntilMs = now + duration * 1000;
+
         lenis.scrollTo(targetY, {
-          duration: AUTO_SNAP_DURATION_S,
+          duration,
           easing: AUTO_SNAP_EASING,
         });
       }
@@ -443,10 +475,9 @@ export default function FrameCanvas() {
       // Free scroll takes over below the hero sequence
       if (window.scrollY >= trigger.end - 4) return;
 
-      if (
-        Math.abs(event.deltaY) <= Math.abs(event.deltaX) &&
-        Math.abs(event.deltaY) < AUTO_SNAP_WHEEL_THRESHOLD
-      ) {
+      const absY = Math.abs(event.deltaY);
+      const absX = Math.abs(event.deltaX);
+      if (absY <= absX && absY < AUTO_SNAP_WHEEL_THRESHOLD) {
         return;
       }
 
@@ -454,10 +485,29 @@ export default function FrameCanvas() {
       event.stopPropagation();
 
       const now = performance.now();
-      if (now < cooldownUntil) return;
-      if (Math.abs(event.deltaY) < AUTO_SNAP_WHEEL_THRESHOLD) return;
+      const timeSinceWheel = now - lastWheelMs;
+      const prevAbsDelta = lastWheelAbsDelta;
+      lastWheelMs = now;
+      lastWheelAbsDelta = absY;
 
-      stepSnap(event.deltaY > 0 ? 1 : -1);
+      if (absY < AUTO_SNAP_WHEEL_THRESHOLD) return;
+
+      const direction: 1 | -1 = event.deltaY > 0 ? 1 : -1;
+      const directionReversed =
+        lastDirection !== 0 &&
+        direction !== lastDirection &&
+        now - lastStepMs >= 80;
+
+      // Allow immediate reversal or distinct new scroll gestures, while filtering continuous trackpad inertia tails
+      const isNewGesture =
+        directionReversed ||
+        timeSinceWheel >= AUTO_SNAP_GESTURE_GAP_MS ||
+        (absY > prevAbsDelta * 1.9 && absY >= 24);
+
+      if (now - lastStepMs < AUTO_SNAP_MIN_LOCK_MS) return;
+      if (now < targetProgressUntilMs && !isNewGesture) return;
+
+      stepSnap(direction);
     };
 
     const onTouchStart = (event: TouchEvent) => {
@@ -480,7 +530,7 @@ export default function FrameCanvas() {
 
       const trigger = heroTriggerRef.current;
       if (!trigger || window.scrollY >= trigger.end - 4) return;
-      if (performance.now() < cooldownUntil) return;
+      if (performance.now() - lastStepMs < AUTO_SNAP_MIN_LOCK_MS) return;
       if (Math.abs(deltaY) < AUTO_SNAP_TOUCH_THRESHOLD) return;
 
       stepSnap(deltaY > 0 ? 1 : -1);
@@ -608,7 +658,7 @@ export default function FrameCanvas() {
     };
   }, [drawFrame]);
 
-  // Background-decode remaining frames (150-333) at concurrency 2, delayed >= 1.5s after preloader hides
+  // Background-decode remaining frames (150-333), prioritizing upcoming snap keyframes and redrawing if visible
   useEffect(() => {
     if (preloaderMounted) return;
 
@@ -617,19 +667,32 @@ export default function FrameCanvas() {
     const isCancelled = () => cancelled;
 
     const step = isMobileRef.current ? 2 : 1;
+    const seen = new Set<number>();
     const remainingIndices: number[] = [];
-    for (let i = INITIAL_PRELOAD_COUNT; i < FRAME_COUNT; i += step) {
-      if (!framesRef.current[i]) {
-        remainingIndices.push(i);
+
+    const pushIfMissing = (rawIdx: number) => {
+      const idx = getEffectiveFrame(rawIdx, isMobileRef.current);
+      if (idx < INITIAL_PRELOAD_COUNT || idx >= FRAME_COUNT) return;
+      if (framesRef.current[idx] || seen.has(idx)) return;
+      seen.add(idx);
+      remainingIndices.push(idx);
+    };
+
+    // Decode upcoming snap-stop frames and immediate neighbors first so jumps never stall on fallback frames
+    for (const chapter of chapters) {
+      const center = Math.round(chapter.snap * (FRAME_COUNT - 1));
+      pushIfMissing(center);
+      for (let offset = 1; offset <= 4; offset += 1) {
+        pushIfMissing(center - offset);
+        pushIfMissing(center + offset);
       }
     }
-    if (
-      isMobileRef.current &&
-      FRAME_COUNT - 1 >= INITIAL_PRELOAD_COUNT &&
-      remainingIndices[remainingIndices.length - 1] !== FRAME_COUNT - 1 &&
-      !framesRef.current[FRAME_COUNT - 1]
-    ) {
-      remainingIndices.push(FRAME_COUNT - 1);
+
+    for (let i = INITIAL_PRELOAD_COUNT; i < FRAME_COUNT; i += step) {
+      pushIfMissing(i);
+    }
+    if (isMobileRef.current) {
+      pushIfMissing(FRAME_COUNT - 1);
     }
 
     if (remainingIndices.length === 0) return;
@@ -652,6 +715,16 @@ export default function FrameCanvas() {
           }
           if (bitmap) {
             framesRef.current[index] = bitmap;
+            const currentTarget = getEffectiveFrame(
+              roundedFrameRef.current,
+              isMobileRef.current
+            );
+            if (
+              Math.abs(index - currentTarget) <= 4 &&
+              lastDrawnFrameRef.current !== currentTarget
+            ) {
+              drawFrame(currentTarget);
+            }
           }
         }
       );
@@ -662,7 +735,7 @@ export default function FrameCanvas() {
       window.clearTimeout(timerId);
       controller.abort();
     };
-  }, [preloaderMounted]);
+  }, [drawFrame, preloaderMounted]);
 
   // Backfill remaining frames if resized from mobile up to desktop (after preloader has hidden)
   useEffect(() => {
