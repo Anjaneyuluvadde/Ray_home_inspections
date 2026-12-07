@@ -13,8 +13,8 @@ const INITIAL_PRELOAD_COUNT = 150;
 const BACKGROUND_DECODE_CONCURRENCY = 4;
 const BACKGROUND_START_DELAY_MS = 450;
 const GPU_WARMUP_FRAMES = [0, 1, 2, 14, 28, 42, 56, 70] as const;
-const AUTO_SNAP_MIN_DURATION_S = 0.78;
-const AUTO_SNAP_MAX_DURATION_S = 1.65;
+const AUTO_SNAP_MIN_DURATION_S = 0.85;
+const AUTO_SNAP_MAX_DURATION_S = 2.2;
 const AUTO_SNAP_MIN_LOCK_MS = 180;
 const AUTO_SNAP_GESTURE_GAP_MS = 160;
 const AUTO_SNAP_WHEEL_THRESHOLD = 10;
@@ -452,7 +452,7 @@ export default function FrameCanvas() {
         const frameDelta = progressDelta * (FRAME_COUNT - 1);
         const duration = Math.min(
           AUTO_SNAP_MAX_DURATION_S,
-          Math.max(AUTO_SNAP_MIN_DURATION_S, 0.55 + frameDelta * 0.013)
+          Math.max(AUTO_SNAP_MIN_DURATION_S, 0.55 + frameDelta * 0.018)
         );
 
         lastStepMs = now;
