@@ -10,17 +10,18 @@ import { useLenis } from "@/hooks/useLenis";
 
 const DECODE_CONCURRENCY = 12;
 const INITIAL_PRELOAD_COUNT = 150;
-const BACKGROUND_DECODE_CONCURRENCY = 4;
-const BACKGROUND_START_DELAY_MS = 450;
+const BACKGROUND_DECODE_CONCURRENCY = 6;
+const BACKGROUND_START_DELAY_MS = 100;
 const GPU_WARMUP_FRAMES = [0, 1, 2, 14, 28, 42, 56, 70] as const;
-const AUTO_SNAP_MIN_DURATION_S = 0.85;
-const AUTO_SNAP_MAX_DURATION_S = 2.2;
+const AUTO_SNAP_MIN_DURATION_S = 1.05;
+const AUTO_SNAP_MAX_DURATION_S = 3.1;
 const AUTO_SNAP_MIN_LOCK_MS = 180;
-const AUTO_SNAP_GESTURE_GAP_MS = 160;
+const AUTO_SNAP_GESTURE_GAP_MS = 220;
 const AUTO_SNAP_WHEEL_THRESHOLD = 10;
 const AUTO_SNAP_TOUCH_THRESHOLD = 36;
 const AUTO_SNAP_STOP_EPSILON = 0.015;
-const AUTO_SNAP_EASING = (t: number) => Math.sin((t * Math.PI) / 2);
+const AUTO_SNAP_EASING = (t: number) =>
+  0.18 * t + 0.82 * Math.sin((t * Math.PI) / 2);
 const MOBILE_BREAKPOINT = 768;
 const FRAME_EASE_FACTOR = 0.12;
 const MAX_DPR = 1.5;
@@ -452,7 +453,7 @@ export default function FrameCanvas() {
         const frameDelta = progressDelta * (FRAME_COUNT - 1);
         const duration = Math.min(
           AUTO_SNAP_MAX_DURATION_S,
-          Math.max(AUTO_SNAP_MIN_DURATION_S, 0.55 + frameDelta * 0.018)
+          Math.max(AUTO_SNAP_MIN_DURATION_S, 0.55 + frameDelta * 0.028)
         );
 
         lastStepMs = now;
@@ -678,16 +679,7 @@ export default function FrameCanvas() {
       remainingIndices.push(idx);
     };
 
-    // Decode upcoming snap-stop frames and immediate neighbors first so jumps never stall on fallback frames
-    for (const chapter of chapters) {
-      const center = Math.round(chapter.snap * (FRAME_COUNT - 1));
-      pushIfMissing(center);
-      for (let offset = 1; offset <= 4; offset += 1) {
-        pushIfMissing(center - offset);
-        pushIfMissing(center + offset);
-      }
-    }
-
+    // Decode remaining frames strictly in order (150-333) so continuous walkthroughs like 05->06 have zero missing frames
     for (let i = INITIAL_PRELOAD_COUNT; i < FRAME_COUNT; i += step) {
       pushIfMissing(i);
     }
